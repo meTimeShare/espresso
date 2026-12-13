@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>咖啡 3D 課堂｜Cappuccino 同奶泡</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2b1d14; color: #f5e9dc;
+    font-family: "Noto Sans TC", "PingFang HK", "Microsoft JhengHei", sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  header { position: fixed; top: 0; left: 0; right: 0; padding: 14px 18px; z-index: 5;
+    background: linear-gradient(#2b1d14 60%, transparent); pointer-events: none; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: .75; }
+  .hot { position: fixed; z-index: 4; transform: translate(-50%, -50%);
+    width: 34px; height: 34px; border-radius: 50%; border: 2px solid #fff;
+    background: #c8762b; color: #fff; font-weight: bold; font-size: 15px; cursor: pointer;
+    box-shadow: 0 0 0 0 rgba(200,118,43,.7); animation: pulse 1.8s infinite; }
+  .hot.off { display: none; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 14px rgba(200,118,43,0); } 100% { box-shadow: 0 0 0 0 rgba(200,118,43,0); } }
+  #panel { position: fixed; z-index: 6; left: 12px; right: 12px; bottom: 12px; max-width: 520px;
+    background: rgba(43,29,20,.94); border: 1px solid #6b4a32; border-radius: 12px; padding: 14px 16px; }
+  #panel h2 { margin: 0 0 6px; font-size: 17px; color: #f0b27a; }
+  #panel p { margin: 0; font-size: 15px; line-height: 1.7; }
+  #dbg { margin-top: 8px; font-size: 11px; opacity: .5; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<header>
+  <h1>第一課：Cappuccino 同奶泡</h1>
+  <p>拖動旋轉、雙指縮放，點橙色圓點睇講解</p>
+</header>
+<div id="panel">
+  <h2>歡迎</h2>
+  <p>呢部咖啡機係今課嘅主角。請點擊 1 至 4 號圓點，逐樣學 Cappuccino 同奶泡。</p>
+  <div id="dbg"></div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const GLB = "espresso.glb";
+
+// 熱點位置：以模型外框的 0~1 比例（x 左右、y 高低、z 前後）。未必準，之後再調。
+const SPOTS = [
+  { n: 1, f: [0.85, 0.45, 0.55], t: "蒸汽棒：先放氣",
+    d: "打奶泡前，先開蒸汽閥放幾秒蒸汽，排走管內積水。打完後立即用濕布抹乾淨蒸汽棒，再放一次氣，避免奶垢堵塞。" },
+  { n: 2, f: [0.20, 0.55, 0.60], t: "奶壺同牛奶：用凍奶",
+    d: "用冰凍嘅全脂牛奶，奶壺只倒約三分之一滿，預留膨脹空間。奶溫一般打到大約 60 至 65 度，用手背貼壺身覺得燙但忍得住就差不多。" },
+  { n: 3, f: [0.50, 0.35, 0.75], t: "咖啡杯：Cappuccino 比例",
+    d: "Cappuccino 傳統上係濃縮咖啡、熱奶、奶泡大約各佔三分之一，奶泡層比 Latte 厚，杯嘅份量通常較細。" },
+  { n: 4, f: [0.50, 0.90, 0.45], t: "沖煮頭：先沖好 Espresso",
+    d: "奶泡要同剛沖好嘅濃縮咖啡一齊享用。先沖 Espresso 落杯，再打奶，或者打奶同時沖，奶泡放太耐會分層。" }
+];
+
+const stage = document.getElementById("stage");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2b1d14);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x553322, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2);
+sun.position.set(3, 5, 4);
+scene.add(sun);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const panel = document.getElementById("panel");
+const dbg = document.getElementById("dbg");
+let model = null;
+let box = new THREE.Box3();
+const hotEls = [];
+
+new GLTFLoader().load(GLB, (gltf) => {
+  model = gltf.scene;
+  box.setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const s = 1.5 / Math.max(size.x, size.y, size.z);
+  model.scale.setScalar(s);
+  model.position.sub(center.multiplyScalar(s));
+  scene.add(model);
+  box.setFromObject(model);
+  const c = box.getCenter(new THREE.Vector3());
+  camera.position.set(c.x + 1.6, c.y + 0.8, c.z + 2.4);
+  controls.target.copy(c);
+  controls.update();
+  buildSpots();
+}, undefined, (e) => {
+  panel.innerHTML = "<h2>載入失敗</h2><p>請確認 GLB 檔案同 index.html 放喺同一個資料夾，並用網址（唔係直接雙擊）開啟。</p>";
+  console.error(e);
+});
+
+function buildSpots() {
+  SPOTS.forEach((sp) => {
+    const b = document.createElement("button");
+    b.className = "hot";
+    b.textContent = sp.n;
+    b.onclick = () => {
+      panel.innerHTML = "<h2>" + sp.t + "</h2><p>" + sp.d + "</p><div id='dbg'></div>";
+    };
+    document.body.appendChild(b);
+    hotEls.push(b);
+  });
+}
+
+function spotWorld(f) {
+  return new THREE.Vector3(
+    box.min.x + (box.max.x - box.min.x) * f[0],
+    box.min.y + (box.max.y - box.min.y) * f[1],
+    box.min.z + (box.max.z - box.min.z) * f[2]
+  );
+}
+
+// 調位置輔助：點模型任何位置，右下角顯示該點嘅比例座標
+const ray = new THREE.Raycaster();
+renderer.domElement.addEventListener("dblclick", (ev) => {
+  if (!model) return;
+  const m = new THREE.Vector2(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(m, camera);
+  const hit = ray.intersectObject(model, true)[0];
+  if (!hit) return;
+  const p = hit.point;
+  const fx = (p.x - box.min.x) / (box.max.x - box.min.x);
+  const fy = (p.y - box.min.y) / (box.max.y - box.min.y);
+  const fz = (p.z - box.min.z) / (box.max.z - box.min.z);
+  document.getElementById("dbg").textContent =
+    "雙擊位置比例：[" + fx.toFixed(2) + ", " + fy.toFixed(2) + ", " + fz.toFixed(2) + "]";
+});
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const v = new THREE.Vector3();
+function loop() {
+  requestAnimationFrame(loop);
+  controls.update();
+  renderer.render(scene, camera);
+  hotEls.forEach((el, i) => {
+    v.copy(spotWorld(SPOTS[i].f)).project(camera);
+    const behind = v.z > 1;
+    el.classList.toggle("off", behind);
+    el.style.left = (v.x * 0.5 + 0.5) * innerWidth + "px";
+    el.style.top = (-v.y * 0.5 + 0.5) * innerHeight + "px";
+  });
+}
+loop();
+</script>
+</body>
+</html>
